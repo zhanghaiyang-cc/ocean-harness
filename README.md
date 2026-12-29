@@ -1,17 +1,53 @@
-# Ocean Harness
+# Ocean Harness（海驭）
 
-一个基于六段 ReAct 的**可装配 Agent 框架**：
+一个基于六段 ReAct 的**可装配 Agent 框架**。把工业级 Agent 的「流程可控、工具可插拔、过程可观测」做成开箱即用的开源底座。
 
-- **一条通用六段 ReAct 管道**：① 守门员 → ② 工具与技能筛选 → ③ 计划器 → ④ 执行器 → ⑤ 审查器 → ⑥ 回复收口
+[![CI](https://github.com/zhanghaiyang-cc/ocean-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/zhanghaiyang-cc/ocean-harness/actions/workflows/ci.yml)
+[![Demo](https://img.shields.io/badge/Demo-www.zhanghy.cc-0e7490)](https://www.zhanghy.cc/)
+[![Admin](https://img.shields.io/badge/Admin-ocean--harness--admin-2f6f8f)](https://github.com/zhanghaiyang-cc/ocean-harness-admin)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab)](https://www.python.org/)
+
+简体中文 | [English](README.en.md) · [在线体验](#在线体验) · [核心特性](#核心特性) · [架构总览](#架构总览) · [快速开始](#快速开始)
+
+## 在线体验
+
+官网与在线试用入口：**[https://www.zhanghy.cc/](https://www.zhanghy.cc/)**
+
+可查看系统架构、下载客户端，或登录网页版直接体验对话，无需本地部署即可快速感受完整链路。
+
+配套管理后台源码：[zhanghaiyang-cc/ocean-harness-admin](https://github.com/zhanghaiyang-cc/ocean-harness-admin)。
+
+## 核心特性
+
+- **六段 ReAct 管道**：① 守门员 → ② 工具与技能筛选 → ③ 计划器 → ④ 执行器 → ⑤ 审查器 → ⑥ 回复收口，全链路可观测、可追踪
 - **显式并行 + 多阶段规划**：标注 `parallelSafe` 的只读步骤可并行执行；计划器声明 `needs_continuation` 时，先做阶段总结再规划下一阶段
 - **固定阶段 + 双槽位**：②③④⑤ 是管道内置阶段，只有 ① 守门员与 ⑥ 回复收口器可装配插件（⑥ 支持异步任务 / SSE 两种实现）
 - **装配式建模**：Agent → Scenario → 绑定工具 / 技能 / ①⑥ 槽位插件，全部在后台完成，不需要为新场景改框架代码
-- **MCP 工具注册表**：工具是代码内自包含的 `McpToolDefinition`，绑定表只存工具 id，不随工具增删迁移数据库
+- **MCP 工具生态**：工具是代码内自包含的 `McpToolDefinition`，绑定表只存工具 id；`mcp_hub/` 独立进程托管外部 API 工具；zipkit 工具包支持独立 venv 与热更新
 - **场景强制装配**：创建场景后自动绑定 ①⑥ 默认插件；缺任一可装配槽位时对话直接报错，不再退化
+- **知识库 + 多模态 RAG**：Meilisearch 关键词 + 向量混合检索，支持文档/图片入库、智能拆分与重排序
 - **自带管理 API + 管理后台**：`ocean_harness_admin` 提供登录、Agent/场景、槽位插件装载、工具/技能、SSE 调试、会话与 trace 查看
 - **Langfuse 链路追踪**：每次问答上报根 span、管道阶段、工具调用与 LLM 生成，会话详情可按轮次回看执行链路
 
 内置通用工具与知识库派生的 `kb_<id>`；RPA 与群消息运行时、外部 gRPC 依赖均不在本框架内。知识库检索使用自建 Meilisearch（关键词 + 向量混合）。Langfuse 为可选依赖，未配置时不影响对话。
+
+## 架构总览
+
+```mermaid
+flowchart LR
+    USER[用户 / App / 工作站 / 管理后台] --> API[FastAPI 服务<br/>/api · /open/v1 · /account]
+    subgraph PIPE[六段 ReAct 管道]
+        direction LR
+        G[① 守门员<br/>可装配] --> S[② 工具与技能筛选] --> PL[③ 计划器] --> EX[④ 执行器] --> RV[⑤ 审查器] --> F[⑥ 回复收口<br/>可装配]
+    end
+    API --> G
+    EX --> TOOLS[MCP 工具注册表]
+    TOOLS --> HUB[MCP Hub 独立进程<br/>搜索 · 地图 · 出行 · 购物 · 主机监控]
+    TOOLS --> KB[知识库<br/>Meilisearch 混合检索]
+    TOOLS --> EXT[外部 MCP 服务 / zipkit 工具包]
+    API --> DB[(MySQL 8)]
+    API -.可选.-> LF[Langfuse 链路追踪]
+```
 
 ## 技术栈
 
@@ -84,7 +120,7 @@ uv run python -m app.scripts.refresh_model_prices
 > 生产建议单独设置 `OH_SECRET_KEY`（32 字节 base64）：
 > `python -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`
 
-管理后台见 `../ocean_harness_admin`：`npm install && npm run dev`（默认代理到 `http://localhost:8000`）。
+管理后台见 [ocean-harness-admin](https://github.com/zhanghaiyang-cc/ocean-harness-admin)（本地同级目录 `../ocean_harness_admin`）：`npm install && npm run dev`（默认代理到 `http://localhost:8000`）。
 
 ## 目录
 
@@ -240,7 +276,7 @@ MY_TOOL = McpToolDefinition(
 
 ### 搜索 / 地图 / 出行 / 购物工具（MCP Hub 提供）
 
-搜索 2 个、地图 9 个、出行 4 个、购物 4 个（拼多多 `pdd_*`，含 2026-11-13 新增 `pdd_generate_promotion_url`）共 19 个纯外部 API 工具已迁至独立的 MCP Hub 进程（`mcp_hub/`）。2026-11-26 起 Hub 按服务拆为 5 个端点（`/mcp/maps`、`/mcp/pdd`、`/mcp/travel`、`/mcp/host`、`/mcp/search`），后台「内置 MCP 服务」一项一个服务，可独立同步/启停/并行；旧聚合 `/mcp` 已下线。淘宝选品（`taobao_*` 3 个工具）与网盘资源搜索（`netdisk_*` 4 个工具）均已改为 MCP 工具包（zipkit）分发，不再内置，可在后台「MCP 工具 → 工具包」上传导入。harness 不再内置这些实现。场景通过后台「内置 MCP 服务」登记的 `ext_<服务片段>_<工具名>` 工具绑定使用；凭证仍在后台「MCP 工具 → 配置」页编辑（写入 `iqs_search` / `amap_maps` / `pdd_selection` 等共享配置键，加密存储，env 兜底）。Hub 与 harness 同机部署时站点缓存文件必须分开（`OH_RAILWAY_STATION_CACHE_PATH`）。迁移设计与发布/回滚编排见 `docs/openspec/feat/20261112-mcpHub模块拆分/`。
+搜索 2 个、地图 9 个、出行 4 个、购物 4 个（拼多多 `pdd_*`，含 2026-11-13 新增 `pdd_generate_promotion_url`）共 19 个纯外部 API 工具已迁至独立的 MCP Hub 进程（`mcp_hub/`）。2026-11-26 起 Hub 按服务拆为 5 个端点（`/mcp/maps`、`/mcp/pdd`、`/mcp/travel`、`/mcp/host`、`/mcp/search`），后台「内置 MCP 服务」一项一个服务，可独立同步/启停/并行；旧聚合 `/mcp` 已下线。淘宝选品（`taobao_*` 3 个工具）与网盘资源搜索（`netdisk_*` 4 个工具）均已改为 MCP 工具包（zipkit）分发，不再内置，可在后台「MCP 工具 → 工具包」上传导入。harness 不再内置这些实现。场景通过后台「内置 MCP 服务」登记的 `ext_<服务片段>_<工具名>` 工具绑定使用；凭证仍在后台「MCP 工具 → 配置」页编辑（写入 `iqs_search` / `amap_maps` / `pdd_selection` 等共享配置键，加密存储，env 兜底）。Hub 与 harness 同机部署时站点缓存文件必须分开（`OH_RAILWAY_STATION_CACHE_PATH`）。迁移设计与发布/回滚编排见仓库内 `deploy/` 脚本与说明。
 
 ### 内置主机监控工具（`主机监控` 标签）
 
@@ -325,8 +361,7 @@ MCP 客户端配置示例：
 
 把 admin 后台中适合 Agent 直接操作的能力封装成 `ops_*` 工具，与 `usage_*` 一起在后台「MCP 工具」页打上 `OH运营` 标签，由运营显式绑定到场景；不绑定就不会进入任何场景候选池。写操作只覆盖创建/更新、场景绑定、知识库重试/重建、模型路由、API Key 启停和外部 MCP 同步，删除类、管理员与凭证类操作不开放。数量类问题统一走 `ops_entity_count`（按实体 + 时间窗口统计新增/累计/环比/按天序列）；活跃度排行走 `ops_activity_rank`；运行排障走 `ops_run_list` / `ops_session_turns`；用量趋势与请求明细走 `ops_usage_timeseries` / `ops_usage_requests`。明细列表文本最多 20 条并带 `total`/`has_more`，绑定了 `ops_*`/`usage_*` 的场景会在运行时系统提示词里自动追加「先聚合、少量明细、禁止翻页穷举」的数据纪律。运营工具带 `crossScenario` 注解，管道不会把运营场景自身的 `scenario_id`/`session_id` 注入成筛选条件；需要限定范围时必须由模型显式传入。
 
-工具清单、逐模块适配性判定、安全边界与测试证据见
-[OH运营MCP工具文档](docs/openspec/feat/20261105-OH运营MCP工具/OH运营MCP工具.md)。
+工具清单、逐模块适配性判定与安全边界见 `app/mcp/admin_ops*.py` 源码。
 
 后续新增能力已按同一规范补齐为 `ops_*` 工具（同样打 `OH运营` 标签、默认不绑定）：
 
@@ -459,27 +494,6 @@ GET /api/api-docs                   # 实时扫描 /open/v1 生成对外接口�
 - 会话在创建时固定 Agent 与场景；中途切换 Agent 或场景会被拒绝，需要新建会话。
 - `POST /api/mcp` 仍支持 `X-MCP-Key` 机器凭证；Bearer 分支仅超级管理员可用。
 
-## 架构图（`/architecture`）
-
-`docs/architecture/<目录>/<同名>.html` 中的 9 套架构图通过公开路由 `/architecture/<name>.html` 免鉴权访问，目录本身不对外暴露：
-
-```text
-GET /architecture                                   # 307 重定向到主架构图
-GET /architecture/ocean-harness-architecture.html   # Ocean Harness 系统架构（主图）
-GET /architecture/admin-architecture.html
-GET /architecture/api-agent-architecture.html
-GET /architecture/app-architecture.html
-GET /architecture/kb-module-architecture.html
-GET /architecture/mcp-module-architecture.html
-GET /architecture/six-stage-flow.html
-GET /architecture/six-stage-assembly.html
-GET /architecture/workstation-architecture.html
-```
-
-- 架构图默认以「动态」模式打开；读者手动切到「静态」后通过 localStorage 记住偏好。
-- 点击节点打开语义护照后，带子图的节点显示「前往」跳转按钮（如六段 ReAct 管道 → 前往流程图 / 前往装配图，管理后台 → 前往管理后台架构图）；子图页页眉显示「返回」按钮，通过 `?from=` 回到来源页并保留原视角。
-- 子图仅允许同目录的 `<name>.html`（路由层按目录白名单校验，`review-*`、`*.visual-check.*`、证据 JSON 与路径穿越一律 404）。
-
 ## 对外 API（`/open/v1`）
 
 后台接口继续使用管理员 Bearer JWT；对外接口使用 API Key，两者路径和字段风格完全隔离。`GET /health` 与 `GET /open/v1/health` 不校验任何凭证，用于容器探针或业务方连通性检测。
@@ -561,7 +575,7 @@ OH_CHAT_ATTACHMENT_URL_EXPIRES_SECONDS=600
 ### 升级步骤（含老数据清理）
 
 1. 在目标环境配置 `OH_USER_ID_HASH_SECRET` 与私有桶相关 `OH_OSS_*`。
-2. 停写后端，按 `docs/openspec/feat/20261105-业务用户ID映射与对话附件/业务用户ID映射与对话附件.md` §1.4 备份目标表。
+2. 停写后端并备份目标表（表结构见 `docs/db/schema.sql`）。
 3. 先 dry-run，再执行清理脚本（不可逆；脚本强制要求备份文件、停写 cutoff 与 `--yes`）：
    ```bash
    uv run python -m app.scripts.cleanup_legacy_end_users --dry-run --cutoff 2026-11-05T00:00:00Z
