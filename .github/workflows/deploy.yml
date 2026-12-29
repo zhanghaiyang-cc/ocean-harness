@@ -1,0 +1,46 @@
+name: Deploy Backend
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          echo "[${{ vars.DEPLOY_HOST }}]:${{ vars.DEPLOY_PORT }} ${{ vars.DEPLOY_HOST_KEY }}" >> ~/.ssh/known_hosts
+
+      - name: Rsync code to server
+        run: |
+          rsync -rlptz --delete \
+            --include='.env.example' --exclude='.env' --exclude='.env.*' \
+            --exclude='.git' \
+            --exclude='.venv/' \
+            --exclude='slots/' \
+            --exclude='data/' \
+            --exclude='__pycache__/' --exclude='*.pyc' \
+            --exclude='.pytest_cache/' --exclude='.ruff_cache/' --exclude='.mypy_cache/' \
+            --exclude='.DS_Store' --exclude='*.db' --exclude='*.sqlite3' \
+            --exclude='.tmp_trace/' --exclude='.hdr-gate/' --exclude='.archify/' \
+            --exclude='evals/.admin.creds' --exclude='evals/artifacts/' \
+            --exclude='node_modules/' --exclude='*.egg-info/' --exclude='dist/' --exclude='build/' \
+            -e "ssh -p ${{ vars.DEPLOY_PORT }} -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes" \
+            ./ ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}:/opt/ocean_harness/
+
+      - name: Blue-green deploy on server
+        run: |
+          ssh -p ${{ vars.DEPLOY_PORT }} -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+            ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }} 'bash /opt/ocean_harness/deploy/blue_green_deploy.sh'

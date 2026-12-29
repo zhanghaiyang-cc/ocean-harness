@@ -1,0 +1,25 @@
+{
+  "algorithm": "ECDSA-P256-SHA256-DER-Base64",
+  "empty_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "public_key_b64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEISL+sH0fKGRPupKQsb7rJ1P/+Icpd1C2KydTeNlFi8KcJICg1TSzZmXrTiIwyS3tMcKZQvw5MrCZymp28SjcTQ==",
+  "public_key_fp": "ff662aca3301e54c9d2e70cb7ce98a2312f866a2e5ebae14bc313098d5d391c1",
+  "request": {
+    "method": "GET",
+    "raw_path": "/open/v1/agents",
+    "raw_query": "",
+    "device_id": "dev_test_1",
+    "timestamp": "1766600000",
+    "nonce": "bm9uY2VfMTIzNDU2Nzg5MA",
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "canonical": "OH-REQ-V1\nGET\n/open/v1/agents\n\ndev_test_1\n1766600000\nbm9uY2VfMTIzNDU2Nzg5MA\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "signature": "MEQCIHsz0bSZ+fRNFXqqlsxnSk4jPG568OoquozKBGSYzPWpAiBJFKLJA6uKgu3ddod4/iTMQZ0Nc0a35gbM2G1e8BTCTA=="
+  },
+  "enroll": {
+    "nonce": "bm9uY2VfZW5yb2xs",
+    "pubkey_fp": "ff662aca3301e54c9d2e70cb7ce98a2312f866a2e5ebae14bc313098d5d391c1",
+    "client": "app",
+    "device_id": "",
+    "canonical": "OH-ENROLL-V1\nbm9uY2VfZW5yb2xs\nff662aca3301e54c9d2e70cb7ce98a2312f866a2e5ebae14bc313098d5d391c1\napp\n",
+    "signature": "MEQCIAmrQ8RfwIboY9WMr/K85Zrk8qlhOasJxDu0/civcYwoAiAJ9xKiICulY0LOYFMKisASMDGjjFFY7MDuwJhSuehR1g=="
+  }
+}

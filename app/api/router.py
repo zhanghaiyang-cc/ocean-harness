@@ -1,0 +1,79 @@
+from fastapi import APIRouter
+
+from app.api.routes import (
+    account_default_key,
+    admin_users,
+    agents,
+    api_docs,
+    api_keys,
+    apps,
+    audit,
+    auth,
+    chat,
+    client_releases,
+    collaboration,
+    dashboard,
+    devices,
+    enterprises,
+    handoff_cases,
+    ip_bans,
+    kb_assets,
+    knowledge,
+    llm,
+    mcp,
+    mcp_oauth,
+    mcp_servers,
+    message_outbox,
+    model_proxy,
+    request_logs,
+    scenarios,
+    sessions,
+    skills,
+    tenant_plugins,
+    terminal_apps,
+    tools,
+    trace_scores,
+    usage,
+    users,
+    vault,
+    zipkit_packages,
+)
+
+api_router = APIRouter()
+api_router.include_router(auth.router)
+api_router.include_router(admin_users.router)
+api_router.include_router(agents.router)
+api_router.include_router(scenarios.router)
+api_router.include_router(skills.router)
+api_router.include_router(apps.router)
+api_router.include_router(knowledge.router)
+api_router.include_router(kb_assets.router)
+api_router.include_router(llm.router)
+api_router.include_router(tools.router)
+api_router.include_router(tenant_plugins.router)
+api_router.include_router(mcp_servers.router)
+api_router.include_router(mcp_oauth.router)
+api_router.include_router(sessions.router)
+api_router.include_router(vault.router)
+api_router.include_router(trace_scores.router)
+api_router.include_router(users.router)
+api_router.include_router(enterprises.router)
+api_router.include_router(chat.router)
+api_router.include_router(dashboard.router)
+api_router.include_router(usage.router)
+api_router.include_router(model_proxy.router)
+api_router.include_router(mcp.router)
+api_router.include_router(api_keys.router)
+api_router.include_router(api_docs.router)
+api_router.include_router(zipkit_packages.router)
+api_router.include_router(zipkit_packages.internal_router)
+api_router.include_router(client_releases.router)
+api_router.include_router(terminal_apps.router)
+api_router.include_router(collaboration.router)
+api_router.include_router(audit.router)
+api_router.include_router(request_logs.router)
+api_router.include_router(devices.router)
+api_router.include_router(account_default_key.router)
+api_router.include_router(ip_bans.router)
+api_router.include_router(handoff_cases.router)
+api_router.include_router(message_outbox.router)

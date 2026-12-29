@@ -1,0 +1,41 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ocean-harness-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ocean_harness
+      TZ: Asia/Shanghai
+    ports:
+      - "3307:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - ocean_harness_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.13
+    container_name: ocean-harness-meilisearch
+    environment:
+      MEILI_ENV: development
+      MEILI_MASTER_KEY: ${OH_MEILI_API_KEY:-ocean-harness-dev-key}
+      MEILI_NO_ANALYTICS: "true"
+    ports:
+      - "7701:7700"
+    volumes:
+      - ocean_harness_meili:/meili_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7700/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  ocean_harness_mysql:
+  ocean_harness_meili:

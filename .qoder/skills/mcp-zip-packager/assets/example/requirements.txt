@@ -1,0 +1,5 @@
+# 示例包无第三方依赖；仅注释即可。
+# 如需依赖，遵循白名单：package[extras]op version（op ∈ == >= <= ~= != > <），
+# 禁止 -e/-r/--index-url、git+、http(s)://、file:、本地路径、@。
+# fastmcp / pyyaml 由宿主强制注入，禁止在此覆盖；
+# httpx 也已由宿主注入运行时，通常无需声明（如确需更高版本才显式写）。

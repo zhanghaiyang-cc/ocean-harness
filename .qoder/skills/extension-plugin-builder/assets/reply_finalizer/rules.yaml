@@ -1,0 +1,7 @@
+target: reply
+rules:
+  - field: final_reply
+    op: required
+    code: EMPTY_REPLY
+    message: 回复不能为空
+    level: reject

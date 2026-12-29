@@ -1,0 +1,9 @@
+id: risk_gate
+version: 1.0.0
+name: 风控守门员
+description: 取租户风控数据做前置判定，命中风险直接拦截
+requires_core: "^1.0.0"
+hook: gatekeeper
+entry: hook.py:check
+fail_mode: close
+timeout_ms: 3000

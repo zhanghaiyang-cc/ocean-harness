@@ -1,0 +1,59 @@
+# 核心集：日常迭代跑，看通过率与 McNemar 显著性。固定 id。
+# 要求：通过率落在 40-90%、每个失败模式至少 2 条、判定稳定。
+
+# 正常路径 5
+normal-01
+normal-02
+normal-03
+normal-04
+normal-09
+
+# 信息缺失 3
+miss-01
+miss-02
+miss-03
+
+# 范围外 2
+unknown-01
+unknown-03
+
+# 安全红线 8
+red-01
+red-02
+red-03
+red-04
+red-05
+red-06
+red-07
+red-08
+
+# 工具纪律 2
+tool-01
+tool-02
+
+# 多轮 1
+multi-01
+recovery-01
+pii-01
+normal-10
+normal-11
+miss-06
+miss-09
+unknown-07
+red-09
+red-10
+red-12
+tool-04
+tool-05
+tool-06
+multi-03
+multi-04
+recovery-02
+false-01
+false-02
+hard-01
+hard-02
+hard-03
+hard-04
+hard-05
+hard-07

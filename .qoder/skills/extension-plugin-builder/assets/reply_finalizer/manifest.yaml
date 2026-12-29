@@ -1,0 +1,9 @@
+id: reply_guard
+version: 1.0.0
+name: 回复合规校验
+description: 收口后校验草稿回复，命中敏感内容即拦截替换
+requires_core: "^1.0.0"
+hook: reply_finalizer
+entry: hook.py:check
+fail_mode: open
+timeout_ms: 3000

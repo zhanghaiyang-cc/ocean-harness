@@ -1,0 +1,23 @@
+id: demo_echo
+slug: demoe
+version: 1.0.0
+name: 回显示例
+description: 最小工具包，用于验证上传链路（原样回显输入文本）
+requires_host: "^1.0.0"
+timeout_ms: 3000
+auto_enable: true
+# config_schema 可选：声明后后台「工具包 → 配置」会出现对应表单，密钥加密存储。
+# 需要密钥时：required: [api_key]，properties.api_key 上加 secret: true。
+tools:
+  - name: echo
+    title: 回显
+    description: 原样返回输入文本，用于联调验证工具包是否可被模型调用。
+    entry: tools.echo:run
+    input_schema:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string, description: 要回显的文本}
+    read_only: true
+    parallel_safe: true
+    result_mode: reference

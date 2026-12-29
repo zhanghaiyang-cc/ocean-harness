@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.db
+dist/
+build/
+*.egg-info/
+.DS_Store
+.tmp_trace/
+/data/
+
+# 评测密钥与产物
+evals/.env.eval
+evals/.admin.creds
+evals/artifacts/
+
+# 架构图生成中间产物
+.archify/
