@@ -104,6 +104,8 @@ Detailed Chinese documentation (all configuration keys, API reference, SSE event
 ## Related Projects
 
 - [ocean-harness-admin](https://github.com/zhanghaiyang-cc/ocean-harness-admin) — React admin console for agents, scenarios, tools, models, knowledge bases and traces.
+- [ocean-harness-app](https://github.com/zhanghaiyang-cc/ocean-harness-app) — Android client built with Kotlin and Jetpack Compose.
+- [ocean-harness-workstation](https://github.com/zhanghaiyang-cc/ocean-harness-workstation) — Desktop workstation built with Electron, React and ACP.
 - [https://www.zhanghy.cc/](https://www.zhanghy.cc/) — Official website and live demo.
 
 ## License

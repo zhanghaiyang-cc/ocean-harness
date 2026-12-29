@@ -18,6 +18,11 @@
 
 配套管理后台源码：[zhanghaiyang-cc/ocean-harness-admin](https://github.com/zhanghaiyang-cc/ocean-harness-admin)。
 
+**相关项目**：
+- [ocean-harness-admin](https://github.com/zhanghaiyang-cc/ocean-harness-admin) — Web 管理后台
+- [ocean-harness-app](https://github.com/zhanghaiyang-cc/ocean-harness-app) — Android 客户端（Kotlin + Jetpack Compose）
+- [ocean-harness-workstation](https://github.com/zhanghaiyang-cc/ocean-harness-workstation) — 桌面工作站（Electron + React + ACP）
+
 ## 核心特性
 
 - **六段 ReAct 管道**：① 守门员 → ② 工具与技能筛选 → ③ 计划器 → ④ 执行器 → ⑤ 审查器 → ⑥ 回复收口，全链路可观测、可追踪
