@@ -6,6 +6,7 @@ An assembly-based **Agent framework built on a six-stage ReAct pipeline**: expli
 [![Demo](https://img.shields.io/badge/Demo-www.zhanghy.cc-0e7490)](https://www.zhanghy.cc/)
 [![Admin](https://img.shields.io/badge/Admin-ocean--harness--admin-2f6f8f)](https://github.com/zhanghaiyang-cc/ocean-harness-admin)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab)](https://www.python.org/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 English | [简体中文](README.md) · [Live Demo](#live-demo) · [Highlights](#highlights) · [Architecture](#architecture) · [Quick Start](#quick-start)
 
@@ -104,3 +105,7 @@ Detailed Chinese documentation (all configuration keys, API reference, SSE event
 
 - [ocean-harness-admin](https://github.com/zhanghaiyang-cc/ocean-harness-admin) — React admin console for agents, scenarios, tools, models, knowledge bases and traces.
 - [https://www.zhanghy.cc/](https://www.zhanghy.cc/) — Official website and live demo.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

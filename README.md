@@ -6,6 +6,7 @@
 [![Demo](https://img.shields.io/badge/Demo-www.zhanghy.cc-0e7490)](https://www.zhanghy.cc/)
 [![Admin](https://img.shields.io/badge/Admin-ocean--harness--admin-2f6f8f)](https://github.com/zhanghaiyang-cc/ocean-harness-admin)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab)](https://www.python.org/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 简体中文 | [English](README.en.md) · [在线体验](#在线体验) · [核心特性](#核心特性) · [架构总览](#架构总览) · [快速开始](#快速开始)
 
@@ -605,3 +606,7 @@ OH_CHAT_ATTACHMENT_URL_EXPIRES_SECONDS=600
 - SSE 帧带 `id: <seq>`；断开只是取消订阅，后台继续执行。重连时把最后收到的序号作为 `last_event_id`（对外 `lastEventId`）传给 events 接口即可从断点续看。
 - `done`/`error` 之后 run 进入终态；`POST .../cancel` 会中止执行并标记 `aborted`，已产生的 token 用量仍会入账。
 - 服务重启时，仍处于 `running` 的 run 会在启动阶段收口为 `aborted`，并补一条终止事件供重连读取。
+
+## 许可协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。
