@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ServiceError
 from app.mcp.models import (
+    ORIGIN_AGENT_SCENARIO,
     ORIGIN_BUILTIN_MCP,
     ORIGIN_CODE,
     ORIGIN_EXTERNAL_MCP,
@@ -10,9 +11,26 @@ from app.mcp.models import (
     McpToolDefinition,
 )
 from app.mcp.registry import MCP_TOOLS
+from app.models.agent import AgentScenario
 from app.models.api_key import ApiKey
 from app.models.knowledge import KnowledgeBase
 from app.models.mcp_server import McpGroup, McpServer, McpServerTool
+from app.services.mcp_expose import STATUS_TOOL_ID, normalize_mcp_expose_config, scenario_tool_ids
+
+
+async def _exposed_scenario_tool_ids(session: AsyncSession) -> set[str]:
+    # 场景暴露工具与知识库一样以数据库为准：场景启用且开启 mcp_expose 才可发布。
+    extras = await session.scalars(
+        select(AgentScenario.extra).where(AgentScenario.is_active.is_(True))
+    )
+    ids: set[str] = set()
+    for extra in extras:
+        cfg = normalize_mcp_expose_config(extra, strict=False)
+        if cfg["enabled"] and cfg["tool_slug"]:
+            ids.update(scenario_tool_ids(cfg["tool_slug"]))
+    if ids:
+        ids.add(STATUS_TOOL_ID)
+    return ids
 
 
 async def available(session: AsyncSession) -> dict[str, McpToolDefinition]:
@@ -36,6 +54,7 @@ async def available(session: AsyncSession) -> dict[str, McpToolDefinition]:
             )
         )
     )
+    scenario_tools = await _exposed_scenario_tool_ids(session)
     # 所有 MCP 工具都可发布，跨场景标记只影响管道注入，不构成发布限制。
     return {
         tool.id: tool
@@ -45,6 +64,7 @@ async def available(session: AsyncSession) -> dict[str, McpToolDefinition]:
             tool.origin == ORIGIN_CODE
             or (tool.origin in {ORIGIN_BUILTIN_MCP, ORIGIN_EXTERNAL_MCP} and tool.id in remote)
             or (tool.origin == ORIGIN_KNOWLEDGE_BASE and tool.id in knowledge)
+            or (tool.origin == ORIGIN_AGENT_SCENARIO and tool.id in scenario_tools)
         )
     }
 

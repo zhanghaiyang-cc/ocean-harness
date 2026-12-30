@@ -120,6 +120,8 @@ def _handler(row: ScenarioToolRow, *, wait_for_result: bool):
             message=message,
             session_id=session_id,
             user_id=actor.user_id,
+            # 发布组外部调用：新会话归属到调用 Key，用量计入该 Key 的 Agent 口径；续聊沿用会话原归属。
+            api_key_id=actor.api_key_id if actor.source == "mcp" and not session_id else "",
         )
         depth = current_nested_depth()
         try:
