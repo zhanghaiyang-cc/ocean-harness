@@ -49,7 +49,13 @@ from app.models.scheduled_task import (
     ScheduledTaskEvent,
     ScheduledTaskResult,
 )
-from app.models.session import ChatRunEvent, ChatSession, Message, PipelineRun
+from app.models.session import (
+    ChatRunEvent,
+    ChatSession,
+    Message,
+    PipelineCheckpoint,
+    PipelineRun,
+)
 from app.models.system_setting import SystemSetting
 from app.models.skill import Skill
 from app.models.terminal_app import TerminalApp
@@ -120,6 +126,7 @@ __all__ = [
     "McpToolTag",
     "Message",
     "MessageOutbox",
+    "PipelineCheckpoint",
     "PipelineRun",
     "ScenarioApp",
     "ScenarioTool",

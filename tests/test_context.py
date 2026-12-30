@@ -1,5 +1,12 @@
 import json
+from dataclasses import fields
 
+from app.pipeline.checkpoint import (
+    CHECKPOINT_VERSION,
+    EXCLUDED_RUNTIME_FIELDS,
+    SNAPSHOT_CONTEXT_FIELDS,
+    build_checkpoint_state,
+)
 from app.pipeline.context import (
     ACTION_REPLY,
     IntentItem,
@@ -13,6 +20,7 @@ from app.pipeline.context import (
     review_output_preview,
     tool_output_preview,
 )
+from app.pipeline.react_types import ReActState
 
 
 def _ctx() -> PipelineContext:
@@ -70,6 +78,63 @@ async def test_pending_state_is_written_once() -> None:
 
 def test_tool_output_preview_keeps_short_text() -> None:
     assert tool_output_preview("12:00", 300) == "12:00"
+
+
+def test_checkpoint_context_fields_partition_dataclass() -> None:
+    all_fields = {item.name for item in fields(PipelineContext)}
+    # react_state is serialized at the top level of the payload, not under context.
+    assert all_fields - {"react_state"} == set(SNAPSHOT_CONTEXT_FIELDS) | set(
+        EXCLUDED_RUNTIME_FIELDS
+    )
+    assert not (set(SNAPSHOT_CONTEXT_FIELDS) & set(EXCLUDED_RUNTIME_FIELDS))
+
+
+def test_checkpoint_payload_is_json_safe_and_strips_runtime_fields() -> None:
+    ctx = _ctx()
+    ctx.emit_stream_segment = lambda *_a, **_k: None
+    ctx.stage_span_sink = lambda _entry: None
+    ctx.memory_task = object()
+    ctx.route_trace.append({"stage": "planner"})
+    ctx.react_state = ReActState(
+        plan=None,
+        phase=2,
+        replan_count=1,
+        status="running",
+    )
+
+    state = build_checkpoint_state(ctx)
+    text = json.dumps(state, ensure_ascii=False)
+
+    assert state["v"] == CHECKPOINT_VERSION
+    assert state["context"]["scenario_id"] == "scn-1"
+    assert state["context"]["user_message"] == "hello"
+    assert state["react_state"]["phase"] == 2
+    assert state["react_state"]["replan_count"] == 1
+    for runtime_field in (
+        "emit_stream_segment",
+        "stage_span_sink",
+        "memory_task",
+        "route_trace",
+        "memory_started_ms",
+        "display_enabled",
+    ):
+        assert runtime_field not in state["context"]
+        assert runtime_field not in text
+    assert "time_context" in state["context"]
+    assert isinstance(state["context"]["time_context"]["tz"], str)
+
+
+def test_checkpoint_react_state_roundtrips() -> None:
+    ctx = _ctx()
+    ctx.react_state = ReActState(
+        selected_steps=[],
+        phase=1,
+    )
+    ctx.react_state.replan_count = 3
+    state = build_checkpoint_state(ctx)
+
+    restored = ReActState.model_validate(state["react_state"])
+    assert restored == ctx.react_state
 
 
 def test_tool_output_preview_marks_window_clip_as_not_missing_data() -> None:

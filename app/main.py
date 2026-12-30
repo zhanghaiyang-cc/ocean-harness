@@ -34,6 +34,7 @@ from app.services import (
     ip_guard,
     kb_jobs,
     memory_tasks,
+    pipeline_checkpoints,
     runtime,
     scheduled_scheduler,
     vendor_balance,
@@ -53,6 +54,7 @@ async def _leader_recovery() -> None:
     await kb_jobs.recover_interrupted_jobs()
     await chat_runs.recover_interrupted_runs()
     await chat_runs.purge_old_run_events()
+    await pipeline_checkpoints.purge_old_checkpoints()
     await scheduled_scheduler.start_scheduler()
     await ip_guard.start_leader_loop()
     await audit.start_purge_loop()

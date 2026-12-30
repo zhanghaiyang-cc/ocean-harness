@@ -133,6 +133,21 @@ CREATE INDEX ix_oh_chat_run_event_run_id ON oh_chat_run_event (run_id);
 
 CREATE INDEX ix_run_event_run_seq ON oh_chat_run_event (run_id, seq);
 
+CREATE TABLE oh_pipeline_checkpoint (
+	id INTEGER NOT NULL COMMENT '主键 ID' AUTO_INCREMENT,
+	run_id INTEGER NOT NULL COMMENT '运行 ID（oh_pipeline_run.id）',
+	seq INTEGER NOT NULL COMMENT '运行内快照序号',
+	kind VARCHAR(32) NOT NULL COMMENT '快照边界类型',
+	state_json JSON NOT NULL COMMENT '执行状态快照（JSON）',
+	created_at DATETIME NOT NULL COMMENT '创建时间',
+	PRIMARY KEY (id),
+	CONSTRAINT uq_pipeline_checkpoint_seq UNIQUE (run_id, seq)
+)COMMENT='流水线执行状态快照';
+
+CREATE INDEX ix_oh_pipeline_checkpoint_run_id ON oh_pipeline_checkpoint (run_id);
+
+CREATE INDEX ix_pipeline_checkpoint_run_seq ON oh_pipeline_checkpoint (run_id, seq);
+
 CREATE TABLE oh_email_audit (
 	id BIGINT NOT NULL COMMENT '主键 ID' AUTO_INCREMENT,
 	sender VARCHAR(255) NOT NULL COMMENT '发信邮箱',

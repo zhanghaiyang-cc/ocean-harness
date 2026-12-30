@@ -190,3 +190,27 @@ class ChatRunEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.utcnow(), nullable=False, comment="创建时间"
     )
+
+
+class PipelineCheckpoint(Base):
+    __tablename__ = "oh_pipeline_checkpoint"
+    __table_args__ = (
+        UniqueConstraint("run_id", "seq", name="uq_pipeline_checkpoint_seq"),
+        Index("ix_pipeline_checkpoint_run_seq", "run_id", "seq"),
+        {"comment": "流水线执行状态快照"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True, comment="主键 ID"
+    )
+    run_id: Mapped[int] = mapped_column(
+        Integer, nullable=False, index=True, comment="运行 ID（oh_pipeline_run.id）"
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False, comment="运行内快照序号")
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, comment="快照边界类型")
+    state_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, comment="执行状态快照（JSON）"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.utcnow(), nullable=False, comment="创建时间"
+    )

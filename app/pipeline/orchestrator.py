@@ -51,6 +51,14 @@ from app.pipeline.context import (
     persist_pipeline_pending_state,
     terminal_to_dict,
 )
+from app.pipeline.checkpoint import (
+    KIND_CHECKPOINT_DECIDED,
+    KIND_PHASE_SWITCHED,
+    KIND_REPLANNED,
+    KIND_STEP_MERGED,
+    KIND_TERMINAL,
+    build_checkpoint_state,
+)
 from app.pipeline.default_finalizer import DefaultReplyFinalizer
 from app.pipeline.default_planner import DefaultPlanner
 from app.pipeline.evidence import resolve_followup
@@ -274,6 +282,7 @@ class HarnessPipeline:
         stage_models: dict[str, Any] | None = None,
         scenario_id: str = "",
         memory_extractor: Any | None = None,
+        checkpoint_sink: Any = None,
     ) -> None:
         self.catalog = ToolCatalog(scenario_tool_service)
         self.runner = ToolRunner(mcp_tool_executor, self.catalog)
@@ -285,6 +294,7 @@ class HarnessPipeline:
         self.memory_extractor = memory_extractor or UserMemoryExtractor(
             model_factory=self.model_factory
         )
+        self.checkpoint_sink = checkpoint_sink
         self._slot_plugins: dict[str, str] = {}
         self.default_planner = DefaultPlanner(
             self._dynamic_factory("planner"),
@@ -347,9 +357,25 @@ class HarnessPipeline:
             )
         if outcome is None:
             return None
+        await self._snapshot(ctx, KIND_TERMINAL)
         if ctx.execution_mode != "scheduled_task":
             await persist_pipeline_pending_state(self.session_repository, ctx, outcome)
         return outcome
+
+    async def _snapshot(self, ctx: PipelineContext, kind: str) -> None:
+        if self.checkpoint_sink is None:
+            return
+        # Build the payload synchronously before awaiting the sink so a background
+        # memory task cannot mutate state mid-serialization.
+        state = build_checkpoint_state(ctx)
+        try:
+            await self.checkpoint_sink(kind, state)
+        except Exception as exc:  # noqa: BLE001 - snapshots must never break the pipeline
+            logger.warning(
+                "pipeline checkpoint snapshot failed: kind={}, error={}",
+                kind,
+                str(exc)[:200],
+            )
 
     async def _execute(self, ctx: PipelineContext) -> PipelineOutcome | None:
         execution_user_context = execution_context_block(ctx)
@@ -514,6 +540,7 @@ class HarnessPipeline:
                 if ctx.react_state.phase_plans:
                     ctx.react_state.phase_plans[-1] = replanned
                 allow_checkpoint = False
+                await self._snapshot(ctx, KIND_REPLANNED)
                 continue
             if plan.route_action != "plan":
                 ctx.react_state.status = "ok"
@@ -528,6 +555,7 @@ class HarnessPipeline:
                 phase=ctx.react_state.phase,
             )
             ctx.react_state.step_results = _merge_results(ctx.react_state.step_results, results)
+            await self._snapshot(ctx, KIND_STEP_MERGED)
 
             decision = await self._maybe_checkpoint(
                 ctx, plan, results, selection, max_phases, allow_checkpoint
@@ -540,6 +568,7 @@ class HarnessPipeline:
                     reason=decision.reason or "checkpoint_cannot_complete",
                     phase=ctx.react_state.phase,
                 )
+                await self._snapshot(ctx, KIND_CHECKPOINT_DECIDED)
                 continue
             if decision is not None and decision.next in {"refuse", "handoff"}:
                 ctx.react_state.plan = ExecutionPlan(
@@ -549,6 +578,7 @@ class HarnessPipeline:
                     reason=decision.reason or "checkpoint_terminal",
                     phase=ctx.react_state.phase,
                 )
+                await self._snapshot(ctx, KIND_CHECKPOINT_DECIDED)
                 continue
             if decision is not None and decision.next == "continue":
                 next_plan = await self._run_phase_planner(ctx, selection, decision)
@@ -556,11 +586,13 @@ class HarnessPipeline:
                     ctx.react_state.plan = namespace_plan(
                         next_plan, phase=ctx.react_state.phase
                     )
+                    await self._snapshot(ctx, KIND_CHECKPOINT_DECIDED)
                     continue
                 if next_plan is not None and next_plan.route_action in {"refuse", "handoff"}:
                     ctx.react_state.plan = namespace_plan(
                         next_plan, phase=ctx.react_state.phase
                     )
+                    await self._snapshot(ctx, KIND_CHECKPOINT_DECIDED)
                     continue
                 if next_plan is not None and next_plan.route_action == "plan" and next_plan.steps:
                     ctx.react_state.phase += 1
@@ -586,6 +618,7 @@ class HarnessPipeline:
                         source="built_in",
                         plan=next_plan.model_dump(),
                     )
+                    await self._snapshot(ctx, KIND_PHASE_SWITCHED)
                     continue
                 ctx.react_state.checkpoint_degraded = True
                 ctx.react_state.degraded = True
@@ -595,6 +628,7 @@ class HarnessPipeline:
                     next="degraded",
                     reason="continue_plan_failed" if next_plan is None else "continue_plan_empty",
                 )
+                await self._snapshot(ctx, KIND_CHECKPOINT_DECIDED)
 
             signature = _review_signature(_final_scope(ctx.react_state))
             verdict = await self._run_reviewer(
@@ -657,6 +691,7 @@ class HarnessPipeline:
             if ctx.react_state.phase_plans:
                 ctx.react_state.phase_plans[-1] = new_plan
             allow_checkpoint = False
+            await self._snapshot(ctx, KIND_REPLANNED)
 
     async def _maybe_checkpoint(
         self,

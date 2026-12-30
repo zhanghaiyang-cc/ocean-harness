@@ -315,6 +315,46 @@ def _evidence(tool_id: str, output: str, step_id: str = "s1") -> StepResult:
     )
 
 
+async def test_checkpoint_snapshots_follow_loop_boundaries() -> None:
+    recorded: list[tuple[str, dict[str, Any]]] = []
+
+    async def sink(kind: str, state: dict[str, Any]) -> None:
+        recorded.append((kind, state))
+
+    model = FakeModel(
+        plans=[_plan(("s1", "web_fetch")), _plan(("s1", "web_fetch"))],
+        verdicts=[_fail_verdict(), ReviewVerdict(passed=True, source="llm")],
+    )
+    executor = FakeExecutor()
+    pipeline = HarnessPipeline(
+        scenario_tool_service=FakeScenarioToolService([*SLOT_IDS, "web_fetch"]),
+        mcp_tool_executor=executor,
+        session_repository=FakeSessionRepository(),
+        model_factory=lambda **_kwargs: model,
+        checkpoint_sink=sink,
+    )
+    ctx = _ctx()
+
+    await pipeline.run(ctx)
+
+    kinds = [kind for kind, _state in recorded]
+    assert kinds == ["step_merged", "replanned", "step_merged", "terminal"]
+    assert recorded[0][1]["react_state"]["step_results"][0]["step_id"] == "s1"
+    assert recorded[-1][1]["react_state"]["status"] == "ok"
+    assert "emit_stream_segment" not in recorded[0][1]["context"]
+
+
+async def test_checkpoint_snapshot_skipped_without_sink() -> None:
+    model = FakeModel(plans=[_plan(("s1", "web_fetch"))])
+    pipeline, _executor = _pipeline(model)
+    ctx = _ctx()
+
+    outcome = await pipeline.run(ctx)
+
+    assert outcome is not None
+    assert outcome.runtime_metadata["react"]["status"] == "ok"
+
+
 def test_stall_signature_ignores_rephrased_search_query() -> None:
     page = "x" * 5000
     first = [

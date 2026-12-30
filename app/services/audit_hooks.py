@@ -57,6 +57,7 @@ AUDIT_EXCLUDED_MODELS: frozenset[str] = frozenset(
         "Message",
         "ChatSession",
         "ChatRunEvent",
+        "PipelineCheckpoint",
         "PipelineRun",
         "LlmUsageEvent",
         "AgentRequestUsage",

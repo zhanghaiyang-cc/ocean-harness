@@ -6,6 +6,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -67,6 +68,7 @@ from app.services.enterprises import (
 )
 from app.services.executor import McpToolExecutor
 from app.services.handoff_cases import HandoffCaseService
+from app.services.pipeline_checkpoints import append_checkpoint
 from app.services.reply_format_config import reply_format as reply_format_of
 from app.services.scenarios import ScenarioService
 from app.services.session_state import parse_state, render_state_block
@@ -402,6 +404,7 @@ class ChatService:
                 user_message_id=prepared.user_message_id,
                 attachments=signed_attachments,
                 reasoning_level=prepared.reasoning_level,
+                run_pk=prepared.run_pk,
             )
             await self.repo.touch(session_id)
             result.session_id = session_id
@@ -645,6 +648,7 @@ class ChatService:
         user_message_id: int | None = None,
         attachments: list[dict[str, Any]] | None = None,
         reasoning_level: str = "",
+        run_pk: int = 0,
     ) -> ChatResult:
         vault_refs_block = (
             await vault_service.render_owner_refs(self.session, end_user.id)
@@ -688,6 +692,7 @@ class ChatService:
             attachments=attachments,
             reasoning_level=reasoning_level,
             vault_refs_block=vault_refs_block,
+            run_pk=run_pk,
         )
 
     async def _enrich_vision(
@@ -794,6 +799,7 @@ class ChatService:
         attachments: list[dict[str, Any]] | None = None,
         reasoning_level: str = "",
         vault_refs_block: str = "",
+        run_pk: int = 0,
     ) -> ChatResult:
         started = time.monotonic()
         turn_factory = with_reasoning_override(self.model_factory, reasoning_level)
@@ -983,6 +989,7 @@ class ChatService:
             session_repository=self.repo,
             model_factory=turn_factory,
             scenario_id=scenario.id,
+            checkpoint_sink=partial(append_checkpoint, run_pk) if run_pk else None,
         )
         sink_token = (
             install_reasoning_sink(
