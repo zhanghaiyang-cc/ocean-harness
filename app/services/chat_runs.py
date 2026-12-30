@@ -30,7 +30,6 @@ TERMINAL_EVENTS = {"done", "error"}
 TERMINAL_STATUSES = {"done", "error", "aborted"}
 FLUSH_INTERVAL_SECONDS = 0.2
 RING_SIZE = 2000
-SUBSCRIBER_QUEUE_SIZE = 512
 EVENT_RETENTION_DAYS = 7
 _JOB_LOST_MESSAGE = "服务重启导致执行中断，请重试"
 
@@ -83,7 +82,7 @@ class RunBroker:
         self.result: ChatResult | None = None
         self.events: deque[_Event] = deque(maxlen=RING_SIZE)
         self.pending: list[_Event] = []
-        self.subscribers: set[asyncio.Queue[_Event]] = set()
+        self.wakeups: set[asyncio.Event] = set()
         self.finished = asyncio.Event()
         self._flush_stop = asyncio.Event()
         self._flush_lock = asyncio.Lock()
@@ -104,21 +103,18 @@ class RunBroker:
         self.events.append(item)
         self.pending.append(item)
         if notify:
-            self._broadcast(item)
+            self._notify()
         return item
 
-    def _broadcast(self, item: _Event) -> None:
-        for queue in list(self.subscribers):
-            try:
-                queue.put_nowait(item)
-            except asyncio.QueueFull:
-                self.subscribers.discard(queue)
+    def _notify(self) -> None:
+        for wakeup in list(self.wakeups):
+            wakeup.set()
 
     async def flush_loop(self) -> None:
         while not self._flush_stop.is_set():
             try:
                 await asyncio.wait_for(self._flush_stop.wait(), timeout=FLUSH_INTERVAL_SECONDS)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             await self.flush()
 
@@ -174,10 +170,10 @@ class RunBroker:
         await _mark_run_terminal(self.run_pk, status, self.error)
         # Persist the terminal event before subscribers can observe it, so a client
         # that sees ``done`` can rely on the full event stream being replayable.
-        terminal = self.publish(event, {**data, "status": status}, notify=False)
+        self.publish(event, {**data, "status": status}, notify=False)
         await self.flush()
         self._flush_stop.set()
-        self._broadcast(terminal)
+        self._notify()
         self.finished.set()
 
 
@@ -388,7 +384,12 @@ async def snapshot(run_id: str) -> dict[str, Any]:
 
 
 async def subscribe(run_id: str, last_seq: int = 0) -> AsyncIterator[tuple[int, str, dict[str, Any]]]:
-    """Replay persisted events after ``last_seq``, then follow the live broker."""
+    """Replay persisted events after ``last_seq``, then follow the live broker.
+
+    Subscribers pull by cursor from the broker ring (falling back to persisted rows
+    when they lag further than the ring) instead of a bounded per-subscriber queue,
+    so a slow or stalled client catches up on resume and is never evicted.
+    """
     async with SessionLocal() as session:
         repo = SessionRepository(session)
         run = await repo.get_run_by_public_id(run_id)
@@ -396,56 +397,84 @@ async def subscribe(run_id: str, last_seq: int = 0) -> AsyncIterator[tuple[int, 
             raise ServiceError("run not found", 404)
         run_pk = run.id
         status = run.status
-        db_max = await _max_seq(session, run_pk)
 
     broker = _runs.get(run_id)
-    queue: asyncio.Queue[_Event] | None = None
+    wakeup: asyncio.Event | None = None
     if broker is not None:
-        queue = asyncio.Queue(maxsize=SUBSCRIBER_QUEUE_SIZE)
-        broker.subscribers.add(queue)
+        wakeup = asyncio.Event()
+        broker.wakeups.add(wakeup)
 
     seen = last_seq
     saw_terminal = False
     try:
         for seq, event, data in await _replay_events(run_pk, seen, broker):
+            if seq <= seen:
+                continue
             seen = seq
             saw_terminal = saw_terminal or event in TERMINAL_EVENTS
             yield seq, event, data
 
-        if queue is not None:
-            while not saw_terminal:
-                if queue not in broker.subscribers:
-                    yield seen, "error", {
-                        "message": "订阅积压，请携带 lastEventId 重新连接",
-                        "status": 503,
-                    }
-                    return
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=0.5)
-                except asyncio.TimeoutError:
-                    if broker.finished.is_set() and queue.empty():
+        while not saw_terminal:
+            if broker is not None:
+                if wakeup is not None:
+                    wakeup.clear()
+                batch = await _live_events_after(run_pk, seen, broker)
+                if not batch:
+                    if broker.finished.is_set():
+                        status = await _run_status(run_pk)
                         break
+                    await _wait_wake(wakeup)
                     continue
-                if item.seq <= seen:
-                    continue
-                seen = item.seq
-                saw_terminal = saw_terminal or item.event in TERMINAL_EVENTS
-                yield item.seq, item.event, item.data
-        else:
-            while not saw_terminal and status == "running":
+            else:
+                if status in TERMINAL_STATUSES:
+                    break
                 await asyncio.sleep(0.5)
-                async for seq, event, data in _read_events(run_pk, seen):
-                    seen = seq
-                    saw_terminal = saw_terminal or event in TERMINAL_EVENTS
-                    yield seq, event, data
-                status = await _run_status(run_pk)
+                batch = [item async for item in _read_events(run_pk, seen)]
+                if not batch:
+                    status = await _run_status(run_pk)
+                    continue
+            for seq, event, data in batch:
+                if seq <= seen:
+                    continue
+                seen = seq
+                saw_terminal = saw_terminal or event in TERMINAL_EVENTS
+                yield seq, event, data
 
         if not saw_terminal and status in TERMINAL_STATUSES:
             seen += 1
             yield seen, _terminal_event(status), await _terminal_payload(run_id)
     finally:
-        if broker is not None and queue is not None:
-            broker.subscribers.discard(queue)
+        if broker is not None and wakeup is not None:
+            broker.wakeups.discard(wakeup)
+
+
+async def _wait_wake(wakeup: asyncio.Event | None) -> None:
+    if wakeup is None:
+        await asyncio.sleep(0.5)
+        return
+    try:
+        await asyncio.wait_for(wakeup.wait(), timeout=0.5)
+    except TimeoutError:
+        pass
+
+
+async def _live_events_after(
+    run_pk: int, after_seq: int, broker: RunBroker
+) -> list[tuple[int, str, dict[str, Any]]]:
+    ring = broker.events
+    if ring and ring[0].seq > after_seq + 1:
+        return await _replay_events(run_pk, after_seq, broker)
+    return [(item.seq, item.event, item.data) for item in _ring_after(ring, after_seq)]
+
+
+def _ring_after(ring: deque[_Event], after_seq: int) -> list[_Event]:
+    result: list[_Event] = []
+    for item in reversed(ring):
+        if item.seq <= after_seq:
+            break
+        result.append(item)
+    result.reverse()
+    return result
 
 
 def _terminal_event(status: str) -> str:
@@ -491,7 +520,7 @@ async def _replay_events(
     async for seq, event, data in _read_events(run_pk, after_seq):
         merged[seq] = (event, data)
     if broker is not None:
-        for item in broker.events:
+        for item in [*broker.events, *list(broker.pending)]:
             if item.seq > after_seq:
                 merged[item.seq] = (item.event, item.data)
     return [(seq, merged[seq][0], merged[seq][1]) for seq in sorted(merged)]
