@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -74,29 +75,46 @@ def _request_body(
 def _endpoint(base_url: str, protocol: str) -> str:
     base = base_url.rstrip("/")
     if protocol != EMBEDDING_PROTOCOL_DASHSCOPE:
-        return base + "/embeddings"
+        return base if base.endswith("/embeddings") else base + "/embeddings"
     if base.endswith(_DASHSCOPE_MULTIMODAL_PATH):
         return base
     return base + _DASHSCOPE_MULTIMODAL_PATH
 
 
-def _parse_payload(payload: dict[str, Any], *, protocol: str) -> list[list[float]]:
+async def request_embeddings(
+    *, base_url: str, api_key: str, protocol: str, body: dict[str, Any], timeout: float | None = None
+) -> httpx.Response:
+    return await _CLIENT.post(
+        _endpoint(base_url, protocol),
+        headers={"Authorization": f"Bearer {api_key}"},
+        json=body,
+        **({"timeout": timeout} if timeout is not None else {}),
+    )
+
+
+def parse_embedding_payload(payload: dict[str, Any], *, protocol: str) -> list[list[float]]:
     if protocol == EMBEDDING_PROTOCOL_DASHSCOPE:
         rows = (payload.get("output") or {}).get("embeddings") or []
     else:
         rows = payload.get("data") or []
     if not isinstance(rows, list):
         raise EmbeddingError("向量服务返回格式不正确（缺少向量数组）")
-    ordered = sorted(
-        (item for item in rows if isinstance(item, dict)),
-        key=lambda item: int(item.get("index", 0)),
-    )
-    vectors = [item.get("embedding") for item in ordered]
-    if any(not isinstance(vec, list) or not vec for vec in vectors):
-        raise EmbeddingError("向量服务返回格式不正确（缺少 embedding）")
-    if len({len(vec) for vec in vectors}) != 1:
+    indexed: dict[int, list[float]] = {}
+    for position, item in enumerate(rows):
+        if not isinstance(item, dict):
+            raise EmbeddingError("向量服务返回格式不正确")
+        index = item.get("index", position)
+        if type(index) is not int or not 0 <= index < len(rows) or index in indexed:
+            raise EmbeddingError("向量服务返回索引不正确")
+        vector = item.get("embedding")
+        if not isinstance(vector, list) or not vector:
+            raise EmbeddingError("向量服务返回格式不正确（缺少 embedding）")
+        if any(type(x) not in (int, float) or not math.isfinite(x) for x in vector):
+            raise EmbeddingError("向量包含无效数值")
+        indexed[index] = [float(x) for x in vector]
+    if len({len(vec) for vec in indexed.values()}) != 1:
         raise EmbeddingError("同一批次向量维度不一致")
-    return [[float(x) for x in vec] for vec in vectors]
+    return [indexed[i] for i in range(len(rows))]
 
 
 async def _embed_items(
@@ -117,22 +135,21 @@ async def _embed_items(
     for start in range(0, len(items), batch_size):
         batch = items[start : start + batch_size]
         try:
-            resp = await _CLIENT.post(
-                _endpoint(base_url, protocol),
-                headers={"Authorization": f"Bearer {api_key}"},
-                json=_request_body(protocol, model, batch),
+            resp = await request_embeddings(
+                base_url=base_url,
+                api_key=api_key,
+                protocol=protocol,
+                body=_request_body(protocol, model, batch),
             )
         except httpx.HTTPError as exc:
             raise EmbeddingError(redact_secret_text(str(exc))) from exc
         if resp.status_code >= 400:
-            raise EmbeddingError(
-                redact_secret_text(f"HTTP {resp.status_code}: {resp.text[:300]}")
-            )
+            raise EmbeddingError(redact_secret_text(f"HTTP {resp.status_code}: {resp.text[:300]}"))
         try:
             payload: dict[str, Any] = resp.json()
         except ValueError as exc:
             raise EmbeddingError("向量服务返回内容不是 JSON") from exc
-        batch_vectors = _parse_payload(payload, protocol=protocol)
+        batch_vectors = parse_embedding_payload(payload, protocol=protocol)
         if len(batch_vectors) != len(batch):
             raise EmbeddingError("向量服务返回条数与请求不一致")
         vectors.extend(batch_vectors)

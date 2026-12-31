@@ -4,7 +4,7 @@ import asyncio
 import time
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,9 +63,12 @@ class RelayTarget:
     reasoning_style: str = ""
     can_control_reasoning: bool = False
     context_window_tokens: int = 0
+    embedding_protocol: str = ""
 
 
 def _action(protocol: str) -> str:
+    if protocol == "embeddings":
+        return "openai_embeddings"
     if protocol == "anthropic":
         return "anthropic_messages"
     if protocol == "responses":
@@ -74,12 +77,13 @@ def _action(protocol: str) -> str:
 
 
 _CALL_POINTS = {
+    "embeddings": "relay_openai_embeddings",
     "anthropic": "relay_anthropic",
     "responses": "relay_openai_responses",
 }
 
 
-def _usage_meta(target: RelayTarget, protocol: str) -> UsageMeta:
+def relay_usage_meta(target: RelayTarget, protocol: str) -> UsageMeta:
     return UsageMeta(
         call_point=_CALL_POINTS.get(protocol, "relay_openai"),
         provider_key=target.provider_key,
@@ -95,6 +99,7 @@ async def resolve_relay_provider(
     provider_key: str,
     *,
     can_control_reasoning: bool = False,
+    model_type: str = llm_registry.MODEL_TYPE_TASK,
 ) -> RelayTarget:
     row = (
         await session.execute(
@@ -105,7 +110,8 @@ async def resolve_relay_provider(
         row is None
         or not row.is_active
         or not row.relay_enabled
-        or row.model_type != llm_registry.MODEL_TYPE_TASK
+        or model_type not in llm_registry.RELAY_MODEL_TYPES
+        or row.model_type != model_type
     ):
         raise ServiceError(f"model not found: {provider_key}", 404)
     try:
@@ -138,6 +144,7 @@ async def resolve_relay_provider(
         reasoning_style=style,
         can_control_reasoning=can_control_reasoning,
         context_window_tokens=row.context_window_tokens,
+        embedding_protocol=llm_registry.normalize_embedding_protocol(row.model_type, row.embedding_protocol),
     )
 
 
@@ -189,7 +196,7 @@ async def list_relay_models(
                 LlmProvider.is_active.is_(True),
                 LlmProvider.relay_enabled.is_(True),
                 LlmProvider.verified.is_(True),
-                LlmProvider.model_type == llm_registry.MODEL_TYPE_TASK,
+                LlmProvider.model_type.in_(llm_registry.RELAY_MODEL_TYPES),
             )
             .order_by(LlmProvider.provider_key.asc())
         )
@@ -346,7 +353,7 @@ def _build_model(
         extra_body=extra_body or None,
         timeout=settings.llm_relay_timeout_seconds,
         streaming=streaming,
-        meta=_usage_meta(target, protocol),
+        meta=relay_usage_meta(target, protocol),
         # DashScope-style providers require the prior reasoning on assistant
         # tool-call turns; other vendors reject or ignore it, so echo only there.
         echo_reasoning=target.vendor == "dashscope",
@@ -361,13 +368,8 @@ def _build_model(
     return model
 
 
-async def invoke_completion(
-    *,
-    key: ApiKey,
-    target: RelayTarget,
-    req: dict[str, Any],
-    protocol: str,
-) -> dict[str, Any]:
+@asynccontextmanager
+async def relay_scope(key: ApiKey, protocol: str) -> AsyncIterator[None]:
     scope, token = begin_request_scope(
         request_id=request_context.current_request_id() or uuid.uuid4().hex,
         api_key_id=key.id,
@@ -377,15 +379,7 @@ async def invoke_completion(
     )
     started = time.monotonic()
     try:
-        model = _build_model(target, req, protocol)
-        result = await model.ainvoke(req["messages"])
-        if protocol == "anthropic":
-            return render_anthropic_message(result, target.provider_key)
-        if protocol == "responses":
-            return render_responses_response(
-                result, target.provider_key, req.get("tool_namespaces")
-            )
-        return render_openai_completion(result, target.provider_key)
+        yield
     finally:
         end_request_scope(token)
         duration_ms = int((time.monotonic() - started) * 1000)
@@ -398,6 +392,25 @@ async def invoke_completion(
                 scope.request_id if scope is not None else "",
                 str(exc)[:160],
             )
+
+
+async def invoke_completion(
+    *,
+    key: ApiKey,
+    target: RelayTarget,
+    req: dict[str, Any],
+    protocol: str,
+) -> dict[str, Any]:
+    async with relay_scope(key, protocol):
+        model = _build_model(target, req, protocol)
+        result = await model.ainvoke(req["messages"])
+        if protocol == "anthropic":
+            return render_anthropic_message(result, target.provider_key)
+        if protocol == "responses":
+            return render_responses_response(
+                result, target.provider_key, req.get("tool_namespaces")
+            )
+        return render_openai_completion(result, target.provider_key)
 
 
 def stream_frames(

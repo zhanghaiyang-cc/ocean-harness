@@ -422,7 +422,7 @@ class LlmConfigService:
             is_active=bool(data.get("is_active", True)),
             relay_enabled=bool(data.get("relay_enabled"))
             and bool(data.get("is_active", True))
-            and model_type == llm_registry.MODEL_TYPE_TASK,
+            and model_type in llm_registry.RELAY_MODEL_TYPES,
             remark=str(data.get("remark") or "")[:255],
             model_type=model_type,
             model_task=model_task,
@@ -845,10 +845,8 @@ class LlmConfigService:
         if "is_active" in data and data["is_active"] is not None:
             row.is_active = bool(data["is_active"])
         if "relay_enabled" in data and data["relay_enabled"] is not None:
-            row.relay_enabled = bool(data["relay_enabled"]) and (
-                row.model_type == llm_registry.MODEL_TYPE_TASK
-            )
-        if not row.is_active:
+            row.relay_enabled = bool(data["relay_enabled"])
+        if not row.is_active or row.model_type not in llm_registry.RELAY_MODEL_TYPES:
             row.relay_enabled = False
         if "remark" in data and data["remark"] is not None:
             row.remark = str(data["remark"])[:255]
@@ -905,8 +903,8 @@ class LlmConfigService:
                 if not was_active and relay_enabled is None:
                     row.relay_enabled = False
             if relay_enabled is True:
-                if row.model_type != llm_registry.MODEL_TYPE_TASK:
-                    raise ServiceError("仅文本模型支持转发", 400)
+                if row.model_type not in llm_registry.RELAY_MODEL_TYPES:
+                    raise ServiceError("仅文本模型和向量模型支持转发", 400)
                 row.relay_enabled = True
                 row.is_active = True
             elif relay_enabled is False:

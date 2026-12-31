@@ -10,11 +10,13 @@ from app.api.deps import SessionDep
 from app.api.v1.deps import RelayScope, WorkstationKey, WorkstationUser
 from app.api.v1.docs_schema import (
     ANTHROPIC_MESSAGES_OPENAPI,
+    EMBEDDINGS_OPENAPI,
     MODELS_OPENAPI,
     OPENAI_CHAT_OPENAPI,
     OPENAI_RESPONSES_OPENAPI,
 )
 from app.api.v1.schemas import (
+    EmbeddingRequest,
     MemoryCandidatesIn,
     MemoryCandidatesOut,
     MemoryClearOut,
@@ -24,9 +26,10 @@ from app.api.v1.schemas import (
     WorkstationMemoryItem,
     WorkstationMemoryList,
 )
+from app.core import llm_registry
 from app.core.errors import ServiceError
 from app.core.timeutils import utc_iso
-from app.services import model_proxy, workstation_memory
+from app.services import embedding_proxy, model_proxy, workstation_memory
 from app.services.end_user_ids import (
     WORKSTATION_REF_PREFIX,
     ensure_external_user,
@@ -274,6 +277,9 @@ async def list_models(
     rows = await model_proxy.list_relay_models(
         session, auth.key, account=auth.account
     )
+    # Anthropic and the workstation use this catalog as a chat model picker.
+    if request.headers.get("anthropic-version") or (auth.auth and auth.auth.terminal == "workstation"):
+        rows = [row for row in rows if row.model_type == llm_registry.MODEL_TYPE_TASK]
     if request.headers.get("anthropic-version"):
         return {
             "data": [
@@ -297,6 +303,7 @@ async def list_models(
             {
                 "id": row.provider_key,
                 "object": "model",
+                "model_type": row.model_type,
                 "created": int(row.created_at.replace(tzinfo=UTC).timestamp()),
                 "owned_by": "ocean-harness",
                 # Workstation 据此声明模型的图片输入能力；缺省为 false。
@@ -305,6 +312,29 @@ async def list_models(
             for row in rows
         ],
     }
+
+
+@v1_router.post(
+    "/embeddings",
+    operation_id="relayOpenAIEmbeddings",
+    summary="OpenAI Embeddings 兼容转发",
+    description=(
+        "使用向量模型的 Ocean 标识，支持单条文本和批量文本。"
+        "OpenAI 兼容协议支持最多 128 条输入，DashScope 原生协议最多 16 条文本。"
+        "用量计入转发额度。"
+    ),
+    openapi_extra=EMBEDDINGS_OPENAPI,
+)
+async def embeddings(
+    body: EmbeddingRequest, auth: RelayScope, session: SessionDep
+) -> dict[str, Any]:
+    target = await model_proxy.resolve_relay_provider(
+        session, body.model, model_type=llm_registry.MODEL_TYPE_EMBEDDING
+    )
+    model_proxy.assert_key_can_use(auth.key, target.provider_key, account=auth.account)
+    return await embedding_proxy.invoke_embeddings(
+        key=auth.key, target=target, request=body, remaining_tokens=auth.remaining_tokens
+    )
 
 
 @v1_router.post(

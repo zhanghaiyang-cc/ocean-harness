@@ -110,13 +110,27 @@ async def test_toggle_status_and_relay_rules(client: AsyncClient) -> None:
             "relay_enabled": False,
         },
     )
-    rejected = await client.post(
+    enabled = await client.post(
         f"/api/llm/providers/{embedding['id']}/toggle",
         headers=headers,
         json={"relay_enabled": True},
     )
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["relay_enabled"] is True
+
+    specialized = await _create_provider(
+        client,
+        headers,
+        "reranker",
+        extra={"model_type": "specialized", "model_task": "rerank", "relay_enabled": False},
+    )
+    rejected = await client.post(
+        f"/api/llm/providers/{specialized['id']}/toggle",
+        headers=headers,
+        json={"relay_enabled": True},
+    )
     assert rejected.status_code == 400, rejected.text
-    assert "仅文本模型支持转发" in rejected.text
+    assert "仅文本模型和向量模型支持转发" in rejected.text
 
 
 async def test_delete_requires_inactive(client: AsyncClient) -> None:

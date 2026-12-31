@@ -57,13 +57,14 @@ class RelayAuth:
     key: ApiKey
     account: EndUserAccount | None
     auth: device_auth.AuthResult | None = None
+    remaining_tokens: int | None = None
 
 
 async def relay_auth(request: Request, session: SessionDep) -> RelayAuth:
     auth = await _resolve_auth(request, session)
-    await enforce_daily_token_limit(session, auth.key.id, scope="relay")
+    remaining = await enforce_daily_token_limit(session, auth.key.id, scope="relay")
     asyncio.create_task(touch_last_used(auth.key.id))
-    return RelayAuth(key=auth.key, account=auth.account, auth=auth)
+    return RelayAuth(key=auth.key, account=auth.account, auth=auth, remaining_tokens=remaining)
 
 
 RelayScope = Annotated[RelayAuth, Depends(relay_auth)]

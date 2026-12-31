@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import base64
 import json
+import struct
 from typing import Any
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from langchain_core.messages import AIMessage, AIMessageChunk
 from sqlalchemy import select
 
+from app.core import embedding
 from app.core.database import SessionLocal
 from app.core.llm import MeteredChatModel
 from app.main import app
@@ -470,3 +474,163 @@ def _relay_target(**overrides: Any):
 # --- OpenAI Responses API relay (Codex) ---
 
 
+
+
+async def _seed_embeddings(client, *, protocol="openai", limit=0):
+    admin = await _login(client)
+    await _create_provider(
+        client,
+        admin,
+        "ocean-embed",
+        extra={
+            "model_type": "embedding",
+            "embedding_protocol": protocol,
+            "model_name": "actual-embed",
+            "input_price": 1.0,
+        },
+    )
+    key, key_id = await _create_key(client, admin, allowed=["ocean-embed"], daily_limit=limit)
+    return {"Authorization": f"Bearer {key}"}, key_id
+
+
+async def test_embeddings_relay_batch_and_quota(client, monkeypatch):
+    headers, key_id = await _seed_embeddings(client, limit=6)
+
+    def upstream(req):
+        assert str(req.url) == "https://llm.example.com/v1/embeddings"
+        assert req.headers["authorization"] == "Bearer sk-test-abcdefghijklmn"
+        assert json.loads(req.content) == {
+            "model": "actual-embed",
+            "input": ["海洋", "记忆"],
+            "dimensions": 2,
+            "user": "ocean",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"index": 1, "embedding": [0, 1]}, {"index": 0, "embedding": [1, 0]}],
+                "usage": {"prompt_tokens": 6, "total_tokens": 6},
+            },
+        )
+
+    body = {"model": "ocean-embed", "input": ["海洋", "记忆"], "dimensions": 2, "user": "ocean"}
+    async with AsyncClient(transport=httpx.MockTransport(upstream)) as remote:
+        monkeypatch.setattr(embedding, "_CLIENT", remote)
+        result = await client.post("/v1/embeddings", headers=headers, json=body)
+        assert result.status_code == 200, result.text
+        assert result.json() == {
+            "object": "list",
+            "model": "ocean-embed",
+            "data": [
+                {"index": 0, "object": "embedding", "embedding": [1, 0]},
+                {"index": 1, "object": "embedding", "embedding": [0, 1]},
+            ],
+            "usage": {"prompt_tokens": 6, "total_tokens": 6},
+        }
+        blocked = await client.post("/v1/embeddings", headers=headers, json=body)
+        assert blocked.status_code == 429, blocked.text
+    requests, events = await _usage_rows()
+    assert len(requests) == len(events) == 1
+    assert requests[0].action == "openai_embeddings"
+    assert requests[0].api_key_id == key_id
+    assert requests[0].total_tokens == 6
+    assert events[0].call_point == "relay_openai_embeddings"
+    assert events[0].provider_key == "ocean-embed"
+    assert events[0].amount_micro == 6
+    assert events[0].status == "ok"
+
+
+async def test_embeddings_permissions_catalog_and_input(client):
+    admin, chat_key, _ = await _seed(client)
+    headers, _ = await _seed_embeddings(client)
+    models = await client.get("/v1/models", headers=headers)
+    assert [(i["id"], i["model_type"]) for i in models.json()["data"]] == [("ocean-embed", "embedding")]
+    anthropic = await client.get("/v1/models", headers={**headers, "anthropic-version": "2023-06-01"})
+    assert anthropic.json()["data"] == []
+    body = {"model": "ocean-embed", "input": "ocean"}
+    assert (await client.post("/v1/embeddings", json=body)).status_code == 401
+    chat = {"x-api-key": chat_key}
+    denied = await client.post("/v1/embeddings", headers=chat, json=body)
+    assert denied.status_code == 403
+    wrong = await client.post("/v1/embeddings", headers=chat, json={**body, "model": "relay-a"})
+    assert wrong.status_code == 404
+    wrong = await client.post(
+        "/v1/chat/completions",
+        headers=headers,
+        json={"model": "ocean-embed", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert wrong.status_code == 404
+    for invalid in ([], "", ["   "], ["x", 1], [True], [[-1]], ["x"] * 129):
+        result = await client.post("/v1/embeddings", headers=headers, json={**body, "input": invalid})
+        assert result.status_code == 400, result.text
+        assert "error" in result.json()
+    mixed_key, _ = await _create_key(client, admin, allowed=["ocean-embed", "relay-a"])
+    mixed = await client.get("/v1/models", headers={"x-api-key": mixed_key})
+    assert {m["id"]: m["model_type"] for m in mixed.json()["data"]} == {
+        "ocean-embed": "embedding",
+        "relay-a": "task",
+    }
+    assert await _usage_rows() == ([], [])
+
+
+async def test_embeddings_sdk_encoding_and_upstream_errors(client, monkeypatch):
+    headers, _ = await _seed_embeddings(client)
+    body = {"model": "ocean-embed", "encoding_format": "base64"}
+
+    def upstream(req):
+        value = json.loads(req.content)["input"]
+        if value == "timeout":
+            raise httpx.ReadTimeout("private info")
+        if value == "bad":
+            return httpx.Response(401, text="private info")
+        if value == "malformed":
+            return httpx.Response(200, json={"data": [{"embedding": ["oops"]}]})
+        if value == ["one", "two"]:
+            return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1]}] * 2})
+        assert value in ("hello", [1, 2], [[1, 2]])
+        return httpx.Response(200, json={"data": [{"embedding": [0.5, -0.25]}]})
+
+    async with AsyncClient(transport=httpx.MockTransport(upstream)) as remote:
+        monkeypatch.setattr(embedding, "_CLIENT", remote)
+        for value in ("hello", [1, 2], [[1, 2]]):
+            resp = await client.post("/v1/embeddings", headers=headers, json={**body, "input": value})
+            assert resp.status_code == 200, resp.text
+            raw = base64.b64decode(resp.json()["data"][0]["embedding"])
+            assert struct.unpack("<2f", raw) == (0.5, -0.25)
+        for value, status in (("timeout", 504), ("bad", 502), ("malformed", 502), (["one", "two"], 502)):
+            resp = await client.post("/v1/embeddings", headers=headers, json={**body, "input": value})
+            assert resp.status_code == status, resp.text
+            assert "private info" not in resp.text
+    _, events = await _usage_rows()
+    assert sum(e.status == "error" for e in events) == 4
+
+
+async def test_native_embeddings_batch_and_mid_batch_limit(client, monkeypatch):
+    headers, _ = await _seed_embeddings(client, protocol="dashscope", limit=6)
+    seen = []
+
+    def upstream(req):
+        assert req.url.path.endswith("/services/embeddings/multimodal-embedding/multimodal-embedding")
+        text = json.loads(req.content)["input"]["contents"][0]["text"]
+        seen.append(text)
+        return httpx.Response(
+            200,
+            json={
+                "output": {"embeddings": [{"embedding": [len(text), 1]}]},
+                "usage": {"input_tokens": 2},
+            },
+        )
+
+    async with AsyncClient(transport=httpx.MockTransport(upstream)) as remote:
+        monkeypatch.setattr(embedding, "_CLIENT", remote)
+        body = {"model": "ocean-embed", "input": ["a", "bb"]}
+        result = await client.post("/v1/embeddings", headers=headers, json=body)
+        assert result.status_code == 200, result.text
+        assert [r["index"] for r in result.json()["data"]] == [0, 1]
+        assert result.json()["usage"]["total_tokens"] == 4
+        blocked = await client.post("/v1/embeddings", headers=headers, json=body)
+        assert blocked.status_code == 429
+        assert seen == ["a", "bb", "a"]
+    requests, events = await _usage_rows()
+    assert len(requests) == 2 and len(events) == 3
+    assert sum(r.total_tokens for r in requests) == 6

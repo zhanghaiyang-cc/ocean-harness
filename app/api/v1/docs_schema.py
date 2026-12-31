@@ -382,6 +382,7 @@ MODELS_OPENAPI: dict[str, Any] = {
                                 "object": {"type": "string", "example": "model"},
                                 "created": {"type": "integer", "description": "创建时间 Unix 秒"},
                                 "owned_by": {"type": "string", "example": "ocean-harness"},
+                                "model_type": {"type": "string", "enum": ["task", "embedding"]},
                                 "vision_supported": {
                                     "type": "boolean",
                                     "description": "该模型是否接受图片输入（工作站据此声明视觉能力）",
@@ -396,6 +397,7 @@ MODELS_OPENAPI: dict[str, Any] = {
                     "data": [
                         {
                             "id": "deepseek-v3",
+                            "model_type": "task",
                             "object": "model",
                             "created": 1764547200,
                             "owned_by": "ocean-harness",
@@ -461,5 +463,29 @@ OPENAI_RESPONSES_OPENAPI: dict[str, Any] = {
             },
         },
         **ERROR_RESPONSES,
+    },
+}
+
+EMBEDDINGS_OPENAPI: dict[str, Any] = {
+    **_RELAY_FLAGS,
+    "responses": {
+        200: _response(
+            "向量按输入顺序返回，model 为 Ocean 标识",
+            {
+                "type": "object",
+                "example": {
+                    "model": "ocean-embed",
+                    "object": "list",
+                    "data": [{"index": 0, "object": "embedding", "embedding": [0.2, -0.1]}],
+                    "usage": {"prompt_tokens": 2, "total_tokens": 2},
+                },
+            },
+        ),
+        **ERROR_RESPONSES,
+        400: {"description": "输入无效或上游不支持该参数"},
+        413: {"description": "输入超过上游请求大小限制"},
+        429: {"description": "今日转发额度已用尽或上游限流"},
+        502: {"description": "上游向量服务失败或响应异常"},
+        504: {"description": "上游向量服务超时"},
     },
 }

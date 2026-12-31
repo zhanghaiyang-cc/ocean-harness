@@ -185,7 +185,7 @@ async def validate_a2a_scenario_grants(
 async def validate_relay_provider_keys(
     session: AsyncSession, provider_keys: list[str] | None
 ) -> None:
-    """Only relay-enabled task models may be attached to a key's relay whitelist."""
+    """Only relay-enabled chat and embedding models may be attached to a key's relay whitelist."""
     cleaned = _clean_ids(provider_keys)
     if not cleaned:
         return
@@ -203,7 +203,7 @@ async def validate_relay_provider_keys(
         row = found.get(key)
         if row is None:
             raise ServiceError(f"unknown model: {key}", 400)
-        if str(row[1]) != llm_registry.MODEL_TYPE_TASK or not bool(row[2]):
+        if row[1] not in llm_registry.RELAY_MODEL_TYPES or not bool(row[2]):
             raise ServiceError(f"model is not enabled for relay: {key}", 400)
 
 
@@ -457,8 +457,8 @@ class ApiKeyService:
 
 async def enforce_daily_token_limit(
     session: AsyncSession, api_key_id: str, *, scope: str = "agent"
-) -> None:
-    """Enforce the per-key daily cap for agent chat or relay, independently."""
+) -> int | None:
+    """Check the daily cap and return remaining tokens for multi-call requests."""
     if not settings.usage_stats_enabled or not api_key_id:
         return
     key = await session.get(ApiKey, api_key_id)
@@ -486,6 +486,7 @@ async def enforce_daily_token_limit(
             f"api key {label}daily token limit exceeded ({used}/{limit})",
             429,
         )
+    return limit - used
 
 
 async def touch_last_used(key_id: str) -> None:

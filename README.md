@@ -243,6 +243,25 @@ app/
 - 若数据库没有 `default` 路由且环境变量已配置，首次启动会自动导入 `env-default` 厂商与 `default` 路由；之后可在后台直接修改默认模型。
 - 后台「模型配置」页：模型管理（绑定 + 连通测试）、默认模型切换、阶段级覆盖、场景覆盖；插件级模型在「工具目录」的插件行「模型设置」中维护。
 
+### 向量模型转发
+
+1. 在「模型配置」的「模型管理」中选择「向量模型」和「文字向量」。填写上游实际支持的嵌入模型 ID、服务地址与上游密钥，设置 Ocean 标识（例如 `ocean-embed`），验证连通后开启「允许模型转发」。
+2. 在「API Key」的「可转发的模型」中勾选该标识。同一把 Harness Key 可以同时授权文本模型和向量模型。设置了账号级模型权限时按账号授权执行。
+3. 在 OpenAI 兼容客户端中将 Base URL 设为 Harness 服务地址加 `/v1`，模型名称填向量模型的 Ocean 标识，密钥填 Harness Key。客户端会自动拼接 `/embeddings`。直接调用 HTTP 接口可使用以下命令。
+
+```bash
+curl "$HARNESS_BASE_URL/v1/embeddings" \
+  -H "Authorization: Bearer $HARNESS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"ocean-embed","input":["海洋","记忆"],"encoding_format":"float"}'
+```
+
+- `HARNESS_BASE_URL` 为服务根地址。用同一 Key 请求 `GET /v1/models` 可查看已验证且已授权的模型，向量模型的 `model_type` 为 `embedding`。Anthropic 和已登录的工作站模型选择器只显示文本模型。
+- `input` 接受单条文本或文本数组。OpenAI 兼容上游还可接收 Token ID 序列或序列数组，每次最多 128 条输入。DashScope 原生多模态协议按条转发文本，每次最多 16 条。此接口不接收图片。
+- 默认返回浮点向量，支持 `encoding_format=base64` 和上游支持的 `dimensions`。结果按输入顺序排列，`data[i].index` 从 0 开始。
+- 分批调用按上游返回的用量合并，计入转发统计和 API Key 的转发每日 Token 限额。上游未提供用量时记录用量缺失。若批次间额度耗尽，停止后续调用并返回 429，已调用的批次仍计费。
+- 未授权返回 403，标识错误、模型类型不匹配或未开启转发返回 404。上游响应异常返回 502，超时返回 504。
+
 ### 新增一个 MCP 工具
 
 ```python
