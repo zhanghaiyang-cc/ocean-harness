@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -413,15 +413,27 @@ async def _assign_display_name(session, skill: Skill, name: str) -> None:
 
 
 async def _assign_slug(session, skill: Skill, slug: str) -> None:
-    """Write the parsed slug, freeing it from a stale row of the same name."""
+    """Write the parsed slug, retiring stale rows that hold the same id or name.
+
+    A retired row must give up every unique claim (slug/name/display_name),
+    otherwise the new row's UPDATE hits a duplicate-key error on oh_skill.
+    """
     if skill.slug == slug:
         return
-    existing = (
-        await session.execute(select(Skill).where(Skill.slug == slug, Skill.id != skill.id))
-    ).scalar_one_or_none()
-    if existing is not None:
-        existing.slug = None
-        existing.is_active = False
+    stale_rows = (
+        await session.execute(
+            select(Skill).where(
+                Skill.id != skill.id,
+                or_(Skill.slug == slug, Skill.name == slug),
+            )
+        )
+    ).scalars().all()
+    for stale in stale_rows:
+        stale.slug = None
+        stale.name = f"retired-{stale.id}"
+        stale.display_name = None
+        stale.is_active = False
+    if stale_rows:
         await session.flush()
     skill.slug = slug
     skill.name = slug

@@ -147,6 +147,54 @@ async def test_failed_package_can_be_deleted_with_grants_and_oss(fake_oss) -> No
         assert row["allowed_skill_ids"] == []
 
 
+async def test_reupload_same_slug_supersedes_stale_row(fake_oss) -> None:
+    async with api_client() as client:
+        headers = await login(client)
+        first_id, _ = await _upload(client, headers, fake_oss, _zip(description="旧版"))
+        first = await _wait_settled(client, headers, first_id)
+        assert first["status"] == "ready", first
+
+        second_id, _ = await _upload(
+            client, headers, fake_oss, _zip(description="新版"), version="1.1.0"
+        )
+        second = await _wait_settled(client, headers, second_id)
+        assert second["status"] == "ready", second
+
+        listed = await client.get("/api/skills", headers=headers)
+        rows = {item["id"]: item for item in listed.json()["items"]}
+        assert rows[second_id]["slug"] == "demo-skill"
+        assert rows[second_id]["name"] == "demo-skill"
+        assert rows[second_id]["display_name"] == "demo-skill"
+        assert rows[second_id]["is_active"] is True
+        assert rows[second_id]["version"] == "1.1.0"
+        assert rows[first_id]["slug"] is None
+        assert rows[first_id]["display_name"] is None
+        assert rows[first_id]["name"] != "demo-skill"
+        assert rows[first_id]["is_active"] is False
+
+
+async def test_manual_skill_sharing_slug_name_is_retired(fake_oss) -> None:
+    async with api_client() as client:
+        headers = await login(client)
+        manual = await client.post(
+            "/api/skills",
+            headers=headers,
+            json={"name": "demo-skill", "description": "手建", "content": "x"},
+        )
+        assert manual.status_code == 200, manual.text
+        manual_id = manual.json()["id"]
+
+        skill_id, _ = await _upload(client, headers, fake_oss, _zip())
+        settled = await _wait_settled(client, headers, skill_id)
+        assert settled["status"] == "ready", settled
+
+        listed = await client.get("/api/skills", headers=headers)
+        rows = {item["id"]: item for item in listed.json()["items"]}
+        assert rows[skill_id]["slug"] == "demo-skill"
+        assert rows[manual_id]["name"] != "demo-skill"
+        assert rows[manual_id]["is_active"] is False
+
+
 async def test_active_ready_package_requires_deactivation_first(fake_oss) -> None:
     async with api_client() as client:
         headers = await login(client)
