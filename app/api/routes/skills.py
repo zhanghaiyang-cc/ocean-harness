@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends
 
 from app.api.deps import (
@@ -175,10 +177,10 @@ async def update_skill(
 @router.delete(
     "/skills/{skill_id}", dependencies=[Depends(require_permission("skill:manage"))]
 )
-async def deactivate_skill(
+async def delete_skill(
     skill_id: str, session: SessionDep, _user: CurrentUser
-) -> dict[str, bool]:
-    await SkillService(session).deactivate(skill_id)
+) -> dict[str, Any]:
+    result = await SkillService(session).delete(skill_id)
     skill_packages.clear_task(skill_id)
     await session.commit()
-    return {"ok": True}
+    return {"ok": True, **result}

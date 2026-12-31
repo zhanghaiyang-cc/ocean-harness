@@ -6,7 +6,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ServiceError
+from app.models.api_key import ApiKey
 from app.models.skill import Skill
+from app.services.oss_storage import get_oss_storage
 
 
 class SkillService:
@@ -90,10 +92,40 @@ class SkillService:
         await self.session.flush()
         return skill
 
-    async def delete(self, skill_id: str) -> None:
+    async def delete(self, skill_id: str) -> dict[str, int]:
+        """Permanently remove a failed or deactivated package and its references.
+
+        Active packages must be deactivated first so a working skill cannot be
+        dropped by a misclick; pending packages are still being validated.
+        """
         skill = await self.get(skill_id)
+        if skill.status == "pending":
+            raise ServiceError("技能包校验中，请等待校验结束后再删除", 409)
+        if skill.is_active and skill.status != "failed":
+            raise ServiceError("请先下架该技能包再删除", 409)
+        deleted_objects = 0
+        if skill.oss_key:
+            try:
+                deleted_objects = await get_oss_storage().delete_keys([skill.oss_key])
+            except Exception as exc:  # noqa: BLE001 - keep the row intact on OSS failure
+                raise ServiceError(f"清理 OSS 技能包失败：{exc}", 502) from exc
+        removed_key_grants = 0
+        api_keys = (
+            await self.session.execute(
+                select(ApiKey).where(ApiKey.allowed_skill_ids.is_not(None))
+            )
+        ).scalars().all()
+        for api_key in api_keys:
+            allowed = list(api_key.allowed_skill_ids or [])
+            if skill_id in allowed:
+                api_key.allowed_skill_ids = [item for item in allowed if item != skill_id]
+                removed_key_grants += 1
         await self.session.delete(skill)
         await self.session.flush()
+        return {
+            "deleted_objects": deleted_objects,
+            "removed_key_grants": removed_key_grants,
+        }
 
     async def get_by_slug(self, slug: str) -> Skill | None:
         return (
