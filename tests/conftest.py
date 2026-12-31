@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 
@@ -52,6 +53,19 @@ async def _load_llm_snapshot():
         return await LlmConfigService(session).load_snapshot()
 
 
+async def _cancel_stray_tasks() -> None:
+    """Cancel fire-and-forget tasks (e.g. ``touch_last_used``) that open their own
+    sessions. Left pending, they hold the shared SQLite file's write lock while
+    the next test's fixture runs drop_all/create_all -> "database is locked"."""
+    current = asyncio.current_task()
+    stray = [task for task in asyncio.all_tasks() if task is not current and not task.done()]
+    if not stray:
+        return
+    for task in stray:
+        task.cancel()
+    await asyncio.gather(*stray, return_exceptions=True)
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def prepared_db():
     from app.services import usage_alerts
@@ -81,6 +95,7 @@ async def prepared_db():
     result_modes.reset_state_for_tests()
     await memory_tasks.drain()
     await chat_runs.drain()
+    await _cancel_stray_tasks()
     await engine.dispose()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
